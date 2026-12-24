@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderWithProviders } from './helpers'
+import { focusManager } from '@tanstack/react-query'
 import { Cron } from '../pages/Cron'
 import { fireEvent, waitFor } from '@testing-library/react'
 import type { CronJob } from '@tenshu/shared'
@@ -95,6 +96,138 @@ describe('Cron', () => {
     })
     const { findByText } = renderWithProviders(<Cron />)
     expect(await findByText('No cron jobs configured')).toBeTruthy()
+  })
+
+  it('distinguishes HTTP failure from an empty schedule and retries', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      json: () => Promise.resolve({ error: 'openclaw unavailable' }),
+    })
+    const { findByRole, findByText, queryByText } = renderWithProviders(
+      <Cron />,
+    )
+    expect((await findByRole('alert')).textContent).toContain(
+      'Could not load cron jobs',
+    )
+    expect(queryByText('No cron jobs configured')).toBeNull()
+    fireEvent.click(await findByRole('button', { name: 'Retry' }))
+    expect(await findByText('Orchestrate Cycle')).toBeTruthy()
+  })
+
+  it.each([
+    [{ error: 'bad payload' }],
+    [[null]],
+    [[{ ...mockJobs[0], enabled: 'false' }]],
+  ])('rejects malformed successful cron list (%j)', async (payload) => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(payload),
+    })
+    const { findByRole, queryByText } = renderWithProviders(<Cron />)
+    expect((await findByRole('alert')).textContent).toContain(
+      'Could not load cron jobs',
+    )
+    expect(queryByText('No cron jobs configured')).toBeNull()
+  })
+
+  it('reports network failure without displaying an empty list', async () => {
+    mockFetch.mockRejectedValue(new Error('offline'))
+    const { findByRole, queryByText } = renderWithProviders(<Cron />)
+    expect((await findByRole('alert')).textContent).toContain(
+      'Could not load cron jobs',
+    )
+    expect(queryByText('No cron jobs configured')).toBeNull()
+  })
+
+  it('marks the cached list stale and disables operations until retry succeeds', async () => {
+    const { findByText, findByRole, queryByRole } = renderWithProviders(
+      <Cron />,
+    )
+    expect(await findByText('Orchestrate Cycle')).toBeTruthy()
+    mockFetch.mockRejectedValue(new Error('offline'))
+    try {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      expect((await findByRole('alert')).textContent).toContain(
+        'Showing the last successful results',
+      )
+      expect(
+        (
+          (await findByRole('button', {
+            name: 'Run Orchestrate Cycle now',
+          })) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true)
+      expect(
+        (
+          (await findByRole('button', {
+            name: 'Pause Orchestrate Cycle',
+          })) as HTMLButtonElement
+        ).disabled,
+      ).toBe(true)
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(mockJobs),
+      })
+      fireEvent.click(await findByRole('button', { name: 'Retry' }))
+      await waitFor(() => expect(queryByRole('alert')).toBeNull())
+      expect(
+        (
+          (await findByRole('button', {
+            name: 'Run Orchestrate Cycle now',
+          })) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false)
+    } finally {
+      focusManager.setFocused(undefined)
+    }
+  })
+
+  it.each([
+    ['Pause Orchestrate Cycle', false, 500, { error: 'cli failed' }],
+    ['Run Orchestrate Cycle now', false, 500, { error: 'cli failed' }],
+    ['Run Orchestrate Cycle now', true, 200, { ok: false }],
+  ] as const)(
+    'does not report success for %s failure',
+    async (name, ok, status, body) => {
+      const { findByRole, findByText, queryByRole } = renderWithProviders(
+        <Cron />,
+      )
+      await findByText('Orchestrate Cycle')
+      mockFetch.mockClear()
+      mockFetch.mockResolvedValueOnce({
+        ok,
+        status,
+        json: () => Promise.resolve(body),
+      })
+      fireEvent.click(await findByRole('button', { name }))
+      expect((await findByRole('alert')).textContent).toContain(
+        'Could not confirm',
+      )
+      expect(queryByRole('status')).toBeNull()
+      expect(
+        mockFetch.mock.calls.filter(
+          ([, opts]) => opts?.method === 'POST' || opts?.method === 'PUT',
+        ),
+      ).toHaveLength(1)
+      expect(await findByText('Orchestrate Cycle')).toBeTruthy()
+    },
+  )
+
+  it('confirms only an acknowledged run and refreshes actual data', async () => {
+    const { findByRole, findByText } = renderWithProviders(<Cron />)
+    await findByText('Orchestrate Cycle')
+    mockFetch.mockClear()
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ ok: true }),
+    })
+    fireEvent.click(
+      await findByRole('button', { name: 'Run Orchestrate Cycle now' }),
+    )
+    expect((await findByRole('status')).textContent).toContain('Run requested')
+    expect(mockFetch.mock.calls.some(([url]) => url === '/api/cron')).toBe(true)
   })
 
   it('calls toggle mutation when play/pause button is clicked', async () => {
