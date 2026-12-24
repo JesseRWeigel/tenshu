@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { focusManager } from '@tanstack/react-query'
+import { fireEvent } from '@testing-library/react'
 import { renderWithProviders } from './helpers'
 import { Sessions } from '../pages/Sessions'
 import type { Session } from '@tenshu/shared'
@@ -102,6 +104,74 @@ describe('Sessions', () => {
     })
     const { findByText } = renderWithProviders(<Sessions />)
     expect(await findByText('No active sessions')).toBeTruthy()
+  })
+
+  it('reports unavailable sessions for an HTTP failure and retries successfully', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      json: () => Promise.resolve({ error: 'openclaw not found' }),
+    })
+    const { findByRole, findByText, queryByText } = renderWithProviders(
+      <Sessions />,
+    )
+    expect((await findByRole('alert')).textContent).toContain(
+      'Could not load sessions',
+    )
+    expect(queryByText('No active sessions')).toBeNull()
+    expect(queryByText('Total Cost')).toBeNull()
+
+    fireEvent.click(await findByRole('button', { name: 'Retry' }))
+    expect(await findByText('coder-bulma')).toBeTruthy()
+  })
+
+  it.each([
+    [{ error: 'unexpected response' }],
+    [[null]],
+    [[{ ...mockSessions[0], cost: 'unknown' }]],
+  ])('rejects malformed successful payloads (%j)', async (payload) => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve(payload),
+    })
+    const { findByRole, queryByText } = renderWithProviders(<Sessions />)
+    expect((await findByRole('alert')).textContent).toContain(
+      'Could not load sessions',
+    )
+    expect(queryByText('No active sessions')).toBeNull()
+  })
+
+  it('keeps previous results marked stale if a later refresh fails', async () => {
+    const { findByText, findByRole, queryByRole } = renderWithProviders(
+      <Sessions />,
+    )
+    expect(await findByText('coder-bulma')).toBeTruthy()
+    mockFetch.mockRejectedValue(new Error('offline'))
+
+    // The real app refreshes on focus as well as on its polling interval.
+    try {
+      focusManager.setFocused(false)
+      focusManager.setFocused(true)
+      expect((await findByRole('alert')).textContent).toContain(
+        'Showing the last successful results',
+      )
+      expect(await findByText('coder-bulma')).toBeTruthy()
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve([]) })
+      fireEvent.click(await findByRole('button', { name: 'Retry' }))
+      expect(await findByText('No active sessions')).toBeTruthy()
+      expect(queryByRole('alert')).toBeNull()
+    } finally {
+      focusManager.setFocused(undefined)
+    }
+  })
+
+  it('reports network failures without inventing zero activity', async () => {
+    mockFetch.mockRejectedValue(new Error('offline'))
+    const { findByRole, queryByText } = renderWithProviders(<Sessions />)
+    expect((await findByRole('alert')).textContent).toContain(
+      'Could not load sessions',
+    )
+    expect(queryByText('No active sessions')).toBeNull()
   })
 
   it('displays token breakdown per session', async () => {
