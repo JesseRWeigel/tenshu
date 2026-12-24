@@ -36,5 +36,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Smoke test built server
+        run: npm run test:production
+
       - name: Test
         run: npm test
+
+      - name: Build and smoke test production Docker image
+        run: |
+          docker build -t tenshu-ci .
+          docker run --rm --network none \
+            --entrypoint node \
+            --mount "type=bind,src=$PWD/scripts/smoke-production.mjs,dst=/app/scripts/smoke-production.mjs,readonly" \
+            tenshu-ci /app/scripts/smoke-production.mjs
