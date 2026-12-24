@@ -2,6 +2,7 @@ node_modules
 */node_modules
 client/dist
 server/dist
+shared/dist
 .git
 *.md
 docs/

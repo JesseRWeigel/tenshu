@@ -3,6 +3,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { createNodeWebSocket } from '@hono/node-ws'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
+import { fileURLToPath } from 'node:url'
 import { DEFAULT_PORT, DEFAULT_OPENCLAW_DIR } from '@tenshu/shared'
 import { loadConfig, watchConfig } from './openclaw/config.js'
 import agentRoutes from './routes/agents.js'
@@ -76,10 +77,11 @@ app.get(
   })),
 )
 
-// Serve built client files in production / Docker
-app.use('/*', serveStatic({ root: '../client/dist' }))
+// Resolve the static bundle from this module, not the launch directory.
+const clientDist = fileURLToPath(new URL('../../client/dist/', import.meta.url))
+app.use('/*', serveStatic({ root: clientDist }))
 // SPA fallback — serve index.html for non-API routes
-app.get('*', serveStatic({ root: '../client/dist', path: 'index.html' }))
+app.get('*', serveStatic({ root: clientDist, path: 'index.html' }))
 
 const port = Number(process.env.TENSHU_PORT) || DEFAULT_PORT
 const modeLabel = demoMode ? ' (demo mode)' : ''

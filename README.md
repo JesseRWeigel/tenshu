@@ -99,6 +99,16 @@ npm run dev
 
 This starts both the API server (port 3001) and the client dev server (port 5173). Open http://localhost:5173.
 
+### Production build
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Open http://localhost:3001. The server serves the built client without a separate Vite process. For individual workspace commands, build shared first with `npm run build -w shared`.
+
 ### Docker
 
 ```bash

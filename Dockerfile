@@ -9,15 +9,13 @@ COPY client/package.json client/
 RUN npm ci
 
 # Copy source
+COPY tsconfig.json ./
 COPY shared/ shared/
 COPY server/ server/
 COPY client/ client/
 
-# Build client (static files)
-RUN npm run build -w client
-
-# Build server
-RUN npm run build -w server
+# Build shared JavaScript, server, and client assets in dependency order
+RUN npm run build
 
 # Production stage
 FROM node:22-slim
@@ -27,9 +25,10 @@ COPY package.json package-lock.json ./
 COPY shared/package.json shared/
 COPY server/package.json server/
 COPY client/package.json client/
-RUN npm ci --omit=dev
+# Production does not need the root development-only Husky prepare hook.
+RUN npm ci --omit=dev --ignore-scripts --workspace server --workspace shared
 
-COPY shared/ shared/
+COPY --from=base /app/shared/dist/ shared/dist/
 COPY --from=base /app/server/dist/ server/dist/
 COPY --from=base /app/client/dist/ client/dist/
 

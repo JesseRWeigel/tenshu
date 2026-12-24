@@ -9,13 +9,17 @@
     "client"
   ],
   "scripts": {
-    "dev": "concurrently -n server,client -c green,blue \"npm run dev -w server\" \"npm run dev -w client\"",
-    "build": "npm run build -w server && npm run build -w client",
+    "dev": "concurrently -n shared,server,client -c yellow,green,blue \"npm run watch -w shared\" \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w shared && npm run build -w server && npm run build -w client",
     "lint": "npm run lint --workspaces --if-present",
     "test": "npm run test -w shared && npm run test -w server && npm run test -w client",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepare": "husky"
+    "prepare": "husky",
+    "predev": "npm run build -w shared",
+    "start": "node server/dist/index.js",
+    "pretest": "npm run build -w shared",
+    "test:production": "node scripts/smoke-production.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",
