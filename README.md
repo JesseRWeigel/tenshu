@@ -115,7 +115,7 @@ Open http://localhost:3001. The server serves the built client without a separat
 docker compose up --build
 ```
 
-Open http://localhost:3001. Without an OpenClaw config mounted, the dashboard runs in demo mode with simulated agent data. To connect real agents, uncomment the volume mounts in `docker-compose.yml`.
+Open http://localhost:3001. Without an OpenClaw config mounted, the dashboard runs in demo mode with simulated agent data. To connect real agents, uncomment the volume mounts in `docker-compose.yml`. The named `tenshu-data` volume preserves avatar choices and custom uploads when the container is recreated. For a standalone Docker run, mount a persistent volume at `/root/.tenshu`.
 
 ### Demo Mode
 

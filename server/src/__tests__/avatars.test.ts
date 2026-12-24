@@ -19,6 +19,7 @@ async function createApp() {
   const mod = await import('../routes/avatars.js')
   const app = new Hono()
   app.route('/avatars', mod.default)
+  app.route('/assets/characters/custom', mod.customAvatarImages)
   return app
 }
 
@@ -102,6 +103,42 @@ describe('avatars route', () => {
     })
   })
 
+  describe('GET custom image', () => {
+    it('serves a durable uploaded image with its actual image content type', async () => {
+      const bytes = Buffer.from([1, 2, 3])
+      mockedReadFile.mockResolvedValueOnce(bytes)
+      const app = await createApp()
+      const res = await app.request('/assets/characters/custom/example.png')
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('image/png')
+      expect(res.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(bytes)
+      expect(mockedReadFile).toHaveBeenCalledWith(
+        expect.stringMatching(/custom-avatars[/\\]example\.png$/),
+      )
+    })
+
+    it('keeps a legacy asset URL readable', async () => {
+      mockedReadFile
+        .mockRejectedValueOnce(new Error('ENOENT'))
+        .mockResolvedValueOnce(Buffer.from([4, 5, 6]))
+      const app = await createApp()
+      const res = await app.request('/assets/characters/custom/legacy.jpg')
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toBe('image/jpeg')
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(
+        Buffer.from([4, 5, 6]),
+      )
+    })
+
+    it('returns 404 without accessing a non-image path', async () => {
+      const app = await createApp()
+      const res = await app.request('/assets/characters/custom/config.json')
+      expect(res.status).toBe(404)
+      expect(mockedReadFile).not.toHaveBeenCalled()
+    })
+  })
+
   describe('PUT /:agentId', () => {
     it('sets avatar for an agent', async () => {
       mockedReadFile.mockResolvedValue(JSON.stringify({}))
@@ -171,6 +208,10 @@ describe('avatars route', () => {
       expect(body.agentId).toBe('agent-1')
       expect(body.image).toContain('/assets/characters/custom/')
       expect(body.image).toContain('agent-1')
+      expect(mockedWriteFile).toHaveBeenCalledWith(
+        expect.stringMatching(/custom-avatars[/\\]agent-1_.*\.png$/),
+        expect.any(Buffer),
+      )
     })
   })
 })

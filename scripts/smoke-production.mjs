@@ -79,6 +79,48 @@ async function checkWebSocket(base) {
   }
 }
 
+const syntheticAvatar = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRT8AAAAASUVORK5CYII=',
+  'base64',
+)
+let savedAvatar
+
+async function checkAvatars(base) {
+  const list = async () => {
+    const response = await fetch(base + '/api/avatars/available')
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const choices = await list()
+  const builtIn = choices.find((image) => !image.includes('/custom/'))
+  assert.ok(builtIn, 'Built-in avatar list available in production')
+  const builtInResponse = await fetch(base + builtIn)
+  assert.equal(builtInResponse.status, 200)
+  assert.match(builtInResponse.headers.get('content-type'), /^image\//)
+  if (!savedAvatar) {
+    const body = new FormData()
+    body.append(
+      'file',
+      new Blob([syntheticAvatar], { type: 'image/png' }),
+      'fixture.png',
+    )
+    const response = await fetch(base + '/api/avatars/synthetic-agent/upload', {
+      method: 'POST',
+      body,
+    })
+    assert.equal(response.status, 200)
+    savedAvatar = (await response.json()).image
+  }
+  assert.ok((await list()).includes(savedAvatar))
+  const configResponse = await fetch(base + '/api/avatars')
+  assert.equal(configResponse.status, 200)
+  assert.equal((await configResponse.json())['synthetic-agent'], savedAvatar)
+  const image = await fetch(base + savedAvatar)
+  assert.equal(image.status, 200)
+  assert.equal(image.headers.get('content-type'), 'image/png')
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), syntheticAvatar)
+}
+
 async function smoke(cwd, openclawDir, demo) {
   const port = await freePort()
   const base = `http://127.0.0.1:${port}`
@@ -139,6 +181,7 @@ async function smoke(cwd, openclawDir, demo) {
       assert.equal(agents[0].state.status, 'offline')
       assert.equal(agents[0].color, '#ff6b35')
     }
+    await checkAvatars(base)
     await checkWebSocket(base)
     console.log(
       `Built server smoke passed (${demo ? 'demo' : 'synthetic config'}): ${cwd}`,

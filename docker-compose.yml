@@ -7,7 +7,11 @@ services:
       - TENSHU_PORT=3001
       # Mount your openclaw config for real data, or omit for demo mode
       # - OPENCLAW_DIR=/openclaw
-    # volumes:
-    #   - ~/.openclaw:/openclaw:ro
-    #   - ~/clawd/team/knowledge/results.tsv:/data/results.tsv:ro
+    volumes:
+      - tenshu-data:/root/.tenshu
+      # - ~/.openclaw:/openclaw:ro
+      # - ~/clawd/team/knowledge/results.tsv:/data/results.tsv:ro
     restart: unless-stopped
+
+volumes:
+  tenshu-data:
