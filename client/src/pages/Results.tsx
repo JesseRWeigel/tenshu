@@ -4,9 +4,12 @@ import type { ResultRow } from '@tenshu/shared'
 import { ThemedPageHeader } from '@/components/ThemedPageHeader'
 import { ThemedCard } from '@/components/ThemedCard'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { useTheme } from '@/hooks/useTheme'
 import { useDemo } from '@/hooks/useDemo'
 import { useMockResults } from '@/hooks/useMockData'
+
+const EMPTY_RESULTS: ResultRow[] = []
 
 const STATUS_COLORS: Record<ResultRow['status'], string> = {
   keep: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
@@ -150,15 +153,15 @@ function TaskBreakdown({
   accent: string
 }) {
   const taskStats = useMemo(() => {
-    const map: Record<string, { total: number; sum: number; keeps: number }> =
-      {}
+    const map = new Map<string, { total: number; sum: number; keeps: number }>()
     for (const r of rows) {
-      if (!map[r.task]) map[r.task] = { total: 0, sum: 0, keeps: 0 }
-      map[r.task].total++
-      map[r.task].sum += r.score
-      if (r.status === 'keep') map[r.task].keeps++
+      const totals = map.get(r.task) ?? { total: 0, sum: 0, keeps: 0 }
+      totals.total++
+      totals.sum += r.score
+      if (r.status === 'keep') totals.keeps++
+      map.set(r.task, totals)
     }
-    return Object.entries(map)
+    return Array.from(map.entries())
       .map(([task, s]) => ({
         task,
         avg: s.sum / s.total,
@@ -213,6 +216,36 @@ function TaskBreakdown({
   )
 }
 
+function isResultRow(value: unknown): value is ResultRow {
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    return false
+  const row = value as Record<string, unknown>
+  return (
+    typeof row.timestamp === 'string' &&
+    Number.isFinite(Date.parse(row.timestamp)) &&
+    typeof row.cycle === 'number' &&
+    Number.isFinite(row.cycle) &&
+    typeof row.task === 'string' &&
+    typeof row.agent === 'string' &&
+    typeof row.score === 'number' &&
+    Number.isFinite(row.score) &&
+    (row.status === 'keep' ||
+      row.status === 'discard' ||
+      row.status === 'crash' ||
+      row.status === 'skip') &&
+    typeof row.description === 'string'
+  )
+}
+
+async function fetchResults(): Promise<ResultRow[]> {
+  const response = await fetch('/api/results')
+  if (!response.ok) throw new Error('Results request failed')
+  const rows: unknown = await response.json()
+  if (!Array.isArray(rows) || !rows.every(isResultRow))
+    throw new Error('Invalid results response')
+  return rows
+}
+
 export function Results() {
   const { theme } = useTheme()
   const accent =
@@ -221,17 +254,23 @@ export function Results() {
   const mock = useMockResults()
   const [agentFilter, setAgentFilter] = useState<string>('all')
 
-  const { data: realRows = [], isLoading: realLoading } = useQuery<ResultRow[]>(
-    {
-      queryKey: ['results'],
-      queryFn: () => fetch('/api/results').then((r) => r.json()),
-      refetchInterval: 30000,
-      enabled: !isDemo,
-    },
-  )
+  const {
+    data: realRows,
+    isLoading: realLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery<ResultRow[]>({
+    queryKey: ['results'],
+    queryFn: fetchResults,
+    refetchInterval: 30000,
+    enabled: !isDemo,
+  })
 
-  const rows = isDemo ? mock.data : realRows
+  const rows = isDemo ? mock.data : (realRows ?? EMPTY_RESULTS)
   const isLoading = isDemo ? false : realLoading
+  const showError = !isDemo && isError
+  const hasResults = isDemo || realRows !== undefined
 
   const agents = useMemo(() => {
     const set = new Set(rows.map((r) => r.agent))
@@ -292,99 +331,124 @@ export function Results() {
         </div>
       </div>
 
-      {/* Stats row */}
-      <div className="grid grid-cols-4 gap-4">
+      {showError && (
         <ThemedCard>
-          <p className="text-xs text-zinc-500 uppercase tracking-wider">
-            Total Cycles
-          </p>
-          <p className="text-2xl font-bold mt-1">{filtered.length}</p>
+          <div role="alert" className="space-y-3">
+            <p className="font-medium text-zinc-100">Could not load results</p>
+            <p className="text-sm text-zinc-400">
+              {hasResults
+                ? 'Showing the last successful results. They may be out of date.'
+                : 'Check that the dashboard server is reachable, then retry.'}
+            </p>
+            <Button
+              variant="outline"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+            >
+              {isFetching ? 'Retrying...' : 'Retry'}
+            </Button>
+          </div>
         </ThemedCard>
-        <ThemedCard>
-          <p className="text-xs text-zinc-500 uppercase tracking-wider">Kept</p>
-          <p className="text-2xl font-bold mt-1" style={{ color: accent }}>
-            {kept.length}
-          </p>
-        </ThemedCard>
-        <ThemedCard>
-          <p className="text-xs text-zinc-500 uppercase tracking-wider">
-            Avg Score
-          </p>
-          <p className="text-2xl font-bold mt-1">{avgScore.toFixed(1)}</p>
-        </ThemedCard>
-        <ThemedCard>
-          <p className="text-xs text-zinc-500 uppercase tracking-wider">
-            Success Rate
-          </p>
-          <p className="text-2xl font-bold mt-1">{successRate}%</p>
-        </ThemedCard>
-      </div>
+      )}
+      {hasResults && (
+        <>
+          {/* Stats row */}
+          <div className="grid grid-cols-4 gap-4">
+            <ThemedCard>
+              <p className="text-xs text-zinc-500 uppercase tracking-wider">
+                Total Cycles
+              </p>
+              <p className="text-2xl font-bold mt-1">{filtered.length}</p>
+            </ThemedCard>
+            <ThemedCard>
+              <p className="text-xs text-zinc-500 uppercase tracking-wider">
+                Kept
+              </p>
+              <p className="text-2xl font-bold mt-1" style={{ color: accent }}>
+                {kept.length}
+              </p>
+            </ThemedCard>
+            <ThemedCard>
+              <p className="text-xs text-zinc-500 uppercase tracking-wider">
+                Avg Score
+              </p>
+              <p className="text-2xl font-bold mt-1">{avgScore.toFixed(1)}</p>
+            </ThemedCard>
+            <ThemedCard>
+              <p className="text-xs text-zinc-500 uppercase tracking-wider">
+                Success Rate
+              </p>
+              <p className="text-2xl font-bold mt-1">{successRate}%</p>
+            </ThemedCard>
+          </div>
 
-      {/* Score trend with ratchet + Task breakdown side by side */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <ScoreTrendChart rows={filtered} accent={accent} />
-        <TaskBreakdown rows={filtered} accent={accent} />
-      </div>
+          {/* Score trend with ratchet + Task breakdown side by side */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <ScoreTrendChart rows={filtered} accent={accent} />
+            <TaskBreakdown rows={filtered} accent={accent} />
+          </div>
 
-      {/* Results table */}
-      {rows.length === 0 ? (
-        <p className="text-zinc-500">
-          No results yet. Run an orchestrator cycle to generate data.
-        </p>
-      ) : (
-        <ThemedCard className="!p-0 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr
-                className="border-b text-zinc-500 text-xs uppercase tracking-wide"
-                style={{ borderColor: `${accent}22` }}
-              >
-                <th className="text-left py-2 px-3">Time</th>
-                <th className="text-left py-2 px-3">Cycle</th>
-                <th className="text-left py-2 px-3">Task</th>
-                <th className="text-left py-2 px-3">Agent</th>
-                <th className="text-left py-2 px-3">Score</th>
-                <th className="text-left py-2 px-3">Status</th>
-                <th className="text-left py-2 px-3">Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              {displayRows.map((row, i) => (
-                <tr
-                  key={i}
-                  className="border-b hover:bg-white/[0.02]"
-                  style={{ borderColor: `${accent}11` }}
-                >
-                  <td className="py-2 px-3 text-zinc-500 text-xs font-mono whitespace-nowrap">
-                    {new Date(row.timestamp).toLocaleString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </td>
-                  <td className="py-2 px-3 font-mono">#{row.cycle}</td>
-                  <td className="py-2 px-3 text-zinc-300">{row.task}</td>
-                  <td className="py-2 px-3 text-zinc-400">{row.agent}</td>
-                  <td className="py-2 px-3">
-                    <ScoreBar score={row.score} accent={accent} />
-                  </td>
-                  <td className="py-2 px-3">
-                    <Badge
-                      variant="outline"
-                      className={`text-xs ${STATUS_COLORS[row.status]}`}
+          {/* Results table */}
+          {rows.length === 0 ? (
+            <p className="text-zinc-500">
+              No results yet. Run an orchestrator cycle to generate data.
+            </p>
+          ) : (
+            <ThemedCard className="!p-0 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr
+                    className="border-b text-zinc-500 text-xs uppercase tracking-wide"
+                    style={{ borderColor: `${accent}22` }}
+                  >
+                    <th className="text-left py-2 px-3">Time</th>
+                    <th className="text-left py-2 px-3">Cycle</th>
+                    <th className="text-left py-2 px-3">Task</th>
+                    <th className="text-left py-2 px-3">Agent</th>
+                    <th className="text-left py-2 px-3">Score</th>
+                    <th className="text-left py-2 px-3">Status</th>
+                    <th className="text-left py-2 px-3">Description</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayRows.map((row, i) => (
+                    <tr
+                      key={i}
+                      className="border-b hover:bg-white/[0.02]"
+                      style={{ borderColor: `${accent}11` }}
                     >
-                      {row.status}
-                    </Badge>
-                  </td>
-                  <td className="py-2 px-3 text-zinc-500 text-xs max-w-xs truncate">
-                    {row.description}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </ThemedCard>
+                      <td className="py-2 px-3 text-zinc-500 text-xs font-mono whitespace-nowrap">
+                        {new Date(row.timestamp).toLocaleString(undefined, {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </td>
+                      <td className="py-2 px-3 font-mono">#{row.cycle}</td>
+                      <td className="py-2 px-3 text-zinc-300">{row.task}</td>
+                      <td className="py-2 px-3 text-zinc-400">{row.agent}</td>
+                      <td className="py-2 px-3">
+                        <ScoreBar score={row.score} accent={accent} />
+                      </td>
+                      <td className="py-2 px-3">
+                        <Badge
+                          variant="outline"
+                          className={`text-xs ${STATUS_COLORS[row.status]}`}
+                        >
+                          {row.status}
+                        </Badge>
+                      </td>
+                      <td className="py-2 px-3 text-zinc-500 text-xs max-w-xs truncate">
+                        {row.description}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ThemedCard>
+          )}
+        </>
       )}
     </div>
   )

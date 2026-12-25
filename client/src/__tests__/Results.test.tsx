@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderWithProviders } from './helpers'
 import { Results } from '../pages/Results'
-import { fireEvent } from '@testing-library/react'
+import { fireEvent, waitFor } from '@testing-library/react'
+import { useDemo } from '@/hooks/useDemo'
+import { focusManager } from '@tanstack/react-query'
 
 vi.mock('@/hooks/useTheme', async () => {
   const actual = await vi.importActual('@/hooks/useTheme')
@@ -54,6 +56,7 @@ globalThis.fetch = mockFetch
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(useDemo).mockReturnValue({ isDemo: true })
   mockFetch.mockResolvedValue({
     json: () => Promise.resolve([]),
     ok: true,
@@ -128,5 +131,75 @@ describe('Results', () => {
   it('renders task type performance breakdown', () => {
     const { getByText } = renderWithProviders(<Results />)
     expect(getByText('Task Type Performance')).toBeTruthy()
+  })
+})
+
+const liveRow = {
+  timestamp: '2024-01-01T00:00:00Z',
+  cycle: 1,
+  task: 'benchmark',
+  agent: 'Synthetic',
+  score: 8.5,
+  status: 'keep',
+  description: 'Synthetic live result',
+}
+
+describe('live results recovery', () => {
+  beforeEach(() => {
+    vi.mocked(useDemo).mockReturnValue({ isDemo: false })
+  })
+
+  it('distinguishes failed fetches from an empty result and retries', async () => {
+    mockFetch.mockResolvedValueOnce({ ok: false, json: async () => [] })
+    const { findByRole, queryByText, getByRole, findByText, queryByRole } =
+      renderWithProviders(<Results />)
+    expect(await findByRole('alert')).toBeTruthy()
+    expect(queryByText('Total Cycles')).toBeNull()
+    expect(queryByText(/No results yet/)).toBeNull()
+    mockFetch.mockResolvedValue({ ok: true, json: async () => [liveRow] })
+    fireEvent.click(getByRole('button', { name: 'Retry' }))
+    expect(await findByText('Synthetic live result')).toBeTruthy()
+    expect(queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    null,
+    {},
+    [null],
+    [{ ...liveRow, score: 'bad' }],
+    [{ ...liveRow, status: 'unknown' }],
+  ])('rejects malformed results: %j', async (rows) => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => rows })
+    const { findByRole, queryByText } = renderWithProviders(<Results />)
+    expect(await findByRole('alert')).toBeTruthy()
+    expect(queryByText('Total Cycles')).toBeNull()
+  })
+
+  it('groups task names that collide with object prototype properties', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => [{ ...liveRow, task: 'constructor' }],
+    })
+    const { findByText } = renderWithProviders(<Results />)
+    expect(await findByText('Task Type Performance')).toBeTruthy()
+  })
+
+  it('uses the last successful rows after an invalidated refresh then recovers to true empty', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => [liveRow] })
+    const { findByText, getByRole, findByRole, queryByRole, queryByText } =
+      renderWithProviders(<Results />)
+    expect(await findByText('Synthetic live result')).toBeTruthy()
+    mockFetch.mockResolvedValue({ ok: true, json: async () => null })
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+    focusManager.setFocused(undefined)
+    expect(await findByRole('alert', {}, { timeout: 2000 })).toBeTruthy()
+    expect(await findByText(/last successful results/)).toBeTruthy()
+    expect(await findByText('Synthetic live result')).toBeTruthy()
+    mockFetch.mockResolvedValue({ ok: true, json: async () => [] })
+    fireEvent.click(getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(queryByRole('alert')).toBeNull())
+    expect(await findByText(/No results yet/)).toBeTruthy()
+    expect(queryByText('Synthetic live result')).toBeNull()
   })
 })
