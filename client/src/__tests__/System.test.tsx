@@ -1,3 +1,4 @@
+import { fireEvent, waitFor } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { renderWithProviders } from './helpers'
 import { System } from '../pages/System'
@@ -62,6 +63,53 @@ describe('System', () => {
     const { getByText } = renderWithProviders(<System />)
     expect(getByText('Loading system info...')).toBeTruthy()
   })
+
+  it('reports a failed request, then recovers on retry', async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({ error: 'server failure' }),
+    })
+    const { findByRole, getByRole, findByText, queryByRole } =
+      renderWithProviders(<System />)
+    expect(await findByRole('alert')).toBeTruthy()
+    fireEvent.click(getByRole('button', { name: 'Retry' }))
+    expect(await findByText('RTX 4090')).toBeTruthy()
+    expect(queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    null,
+    {},
+    { ...mockSystemData, cpu: null },
+    { ...mockSystemData, memory: { usedMB: 'bad', totalMB: 64000 } },
+    { ...mockSystemData, loadedModels: [null] },
+    { ...mockSystemData, gpu: { ...mockSystemData.gpu, powerW: null } },
+  ])('rejects malformed readings: %j', async (data) => {
+    mockFetch.mockResolvedValue({ ok: true, json: async () => data })
+    const { findByRole, queryByText } = renderWithProviders(<System />)
+    expect(await findByRole('alert')).toBeTruthy()
+    expect(queryByText('RTX 4090')).toBeNull()
+  })
+
+  it('retains and labels the last valid readings after a failed refresh', async () => {
+    const { findByText, findByRole, getByRole, queryByRole } =
+      renderWithProviders(<System />)
+    expect(await findByText('RTX 4090')).toBeTruthy()
+    mockFetch.mockResolvedValue({
+      ok: false,
+      json: async () => ({ error: 'failure' }),
+    })
+    expect(await findByRole('alert', {}, { timeout: 7000 })).toBeTruthy()
+    expect(await findByText(/last successful readings/)).toBeTruthy()
+    expect(await findByText('RTX 4090')).toBeTruthy()
+    mockFetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...mockSystemData, uptime: '4d' }),
+    })
+    fireEvent.click(getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(queryByRole('alert')).toBeNull())
+    expect(await findByText(/4d/)).toBeTruthy()
+  }, 10000)
 
   it('renders the instruments header', async () => {
     const { findByText } = renderWithProviders(<System />)
