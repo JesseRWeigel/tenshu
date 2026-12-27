@@ -64,12 +64,13 @@ function ScoreTrendChart({
       ratchetFloor = row.score
     }
   }
-  const ratchetPoints = recentRows.map((row) => {
+  const ratchetPoints: number[] = []
+  for (const row of recentRows) {
     if (row.status === 'keep' && row.score > ratchetFloor) {
       ratchetFloor = row.score
     }
-    return ratchetFloor
-  })
+    ratchetPoints.push(ratchetFloor)
+  }
 
   const maxScore = 10
   const h = 80
