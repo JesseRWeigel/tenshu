@@ -51,15 +51,22 @@ function ScoreTrendChart({
   rows: ResultRow[]
   accent: string
 }) {
-  const scores = rows.slice(-20).map((r) => r.score)
+  const windowStart = Math.max(0, rows.length - 20)
+  const recentRows = rows.slice(windowStart)
+  const scores = recentRows.map((r) => r.score)
   if (scores.length === 0) return null
 
-  // Compute ratchet floor: highest "keep" score seen so far
+  // Seed the ratchet from the full preceding history, not just the plotted window.
   let ratchetFloor = 0
+  for (let i = 0; i < windowStart; i++) {
+    const row = rows[i]
+    if (row.status === 'keep' && row.score > ratchetFloor) {
+      ratchetFloor = row.score
+    }
+  }
   const ratchetPoints: number[] = []
-  for (let i = 0; i < scores.length; i++) {
-    const row = rows[rows.length - 20 + i] ?? rows[i]
-    if (row && row.status === 'keep' && row.score > ratchetFloor) {
+  for (const row of recentRows) {
+    if (row.status === 'keep' && row.score > ratchetFloor) {
       ratchetFloor = row.score
     }
     ratchetPoints.push(ratchetFloor)

@@ -175,6 +175,50 @@ describe('live results recovery', () => {
     expect(queryByText('Total Cycles')).toBeNull()
   })
 
+  it('preserves the best kept score before the chart window and ratchets upward only on keeps', async () => {
+    const rows = [
+      { ...liveRow, score: 9.5 },
+      { ...liveRow, cycle: 2, score: 10, status: 'discard' },
+      ...Array.from({ length: 20 }, (_, i) => ({
+        ...liveRow,
+        cycle: i + 3,
+        score: i === 10 ? 9.8 : 6,
+        status: i === 10 ? 'keep' : 'discard',
+      })),
+    ]
+    mockFetch.mockResolvedValue({ ok: true, json: async () => rows })
+    const { container, findByText } = renderWithProviders(<Results />)
+    await findByText('Score Trend (last 20)')
+    const line = container.querySelector('polyline[stroke-dasharray="2,2"]')
+    const points = line?.getAttribute('points')?.split(' ') ?? []
+    expect(points).toHaveLength(20)
+    const levels = points.map((point) => Number(point.split(',')[1]))
+    for (const y of levels.slice(0, 10)) expect(y).toBeCloseTo(4)
+    for (const y of levels.slice(10)) expect(y).toBeCloseTo(1.6)
+  })
+
+  it('computes the ratchet floor from the selected agent history', async () => {
+    const rows = [
+      { ...liveRow, score: 9.5, agent: 'Alpha' },
+      { ...liveRow, cycle: 2, score: 8, agent: 'Beta' },
+      ...Array.from({ length: 20 }, (_, i) => ({
+        ...liveRow,
+        cycle: i + 3,
+        score: 7,
+        agent: 'Beta',
+        status: 'keep',
+      })),
+    ]
+    mockFetch.mockResolvedValue({ ok: true, json: async () => rows })
+    const { container, findByRole } = renderWithProviders(<Results />)
+    fireEvent.click(await findByRole('button', { name: 'Beta' }))
+    const line = container.querySelector('polyline[stroke-dasharray="2,2"]')
+    const points = line?.getAttribute('points')?.split(' ') ?? []
+    expect(points).toHaveLength(20)
+    for (const point of points)
+      expect(Number(point.split(',')[1])).toBeCloseTo(16)
+  })
+
   it('groups task names that collide with object prototype properties', async () => {
     mockFetch.mockResolvedValue({
       ok: true,
